@@ -1,0 +1,1474 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>PonyBot Motion Controller | 구도 독립적 커스텀 포즈 인식 플랫폼</title>
+
+<style>
+:root {
+    --bg-root: #0A0E17;
+    --bg-card: #141B2D;
+    --bg-card-hover: #1A2338;
+    --border-color: #232B3E;
+    --text-primary: #E4E7EB;
+    --text-secondary: #8A94A6;
+    --accent-cyan: #00E5FF;
+    --accent-magenta: #FF4081;
+    --accent-green: #00E676;
+    --accent-yellow: #FFC107;
+    --accent-red: #FF5252;
+    --accent-blue: #448AFF;
+    --radius-lg: 16px;
+    --radius-md: 12px;
+    --radius-sm: 8px;
+    --font-main: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+    --font-mono: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html, body {
+    background-color: var(--bg-root);
+    color: var(--text-primary);
+    font-family: var(--font-main);
+    min-height: 100vh;
+    line-height: 1.5;
+}
+
+.app-container {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 24px 24px 60px 24px;
+}
+
+.app-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 24px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border-color);
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.app-header .title-group h1 {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+}
+
+.app-header .title-group h1 span {
+    color: var(--accent-cyan);
+}
+
+.app-header .title-group p {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-top: 4px;
+}
+
+.badge-group {
+    display: flex;
+    gap: 8px;
+}
+
+.badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    background: var(--bg-card);
+}
+
+.dashboard-grid {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 20px;
+    align-items: start;
+}
+
+@media (max-width: 980px) {
+    .dashboard-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.video-panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+}
+
+.panel-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.panel-title .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent-cyan);
+}
+
+.video-wrapper {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    background: #000000;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+}
+
+.video-wrapper video,
+.video-wrapper canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+}
+
+.video-wrapper canvas {
+    pointer-events: none;
+    background: transparent;
+}
+
+.no-person-overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(10, 14, 23, 0.55);
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    z-index: 5;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    pointer-events: none;
+}
+
+.no-person-overlay.visible {
+    opacity: 1;
+}
+
+.model-loading-overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: rgba(10, 14, 23, 0.94);
+    z-index: 10;
+    text-align: center;
+    padding: 20px;
+    transition: opacity 0.3s ease;
+}
+
+.model-loading-overlay.hidden {
+    opacity: 0;
+    pointer-events: none;
+    display: none;
+}
+
+.loading-spinner {
+    width: 36px;
+    height: 36px;
+    border: 3px solid var(--border-color);
+    border-top-color: var(--accent-cyan);
+    border-radius: 50%;
+    animation: spin-loading 0.8s linear infinite;
+}
+
+@keyframes spin-loading {
+    to { transform: rotate(360deg); }
+}
+
+.model-loading-overlay p {
+    font-size: 13px;
+    color: var(--text-primary);
+    font-weight: 600;
+    margin: 0;
+}
+
+.model-loading-overlay p.loading-sub {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+
+.model-loading-overlay.error-state {
+    background: rgba(20, 8, 10, 0.96);
+}
+
+.model-loading-overlay.error-state p {
+    color: var(--accent-red);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.feature-card {
+    margin-top: 16px;
+}
+
+.angle-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.angle-item {
+    background: var(--bg-root);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 8px 6px;
+    text-align: center;
+}
+
+.angle-item .angle-label {
+    font-size: 10px;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+    white-space: nowrap;
+}
+
+.angle-item .angle-value {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--accent-cyan);
+    font-family: var(--font-mono);
+}
+
+.control-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.control-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 18px;
+}
+
+.btn {
+    border: none;
+    border-radius: var(--radius-md);
+    padding: 14px 10px;
+    font-family: var(--font-main);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 0.08s ease, filter 0.15s ease, box-shadow 0.15s ease;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+}
+
+.btn:active {
+    transform: scale(0.97);
+}
+
+.btn-reset {
+    width: 100%;
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    padding: 10px;
+    font-size: 12px;
+    font-weight: 600;
+    margin-top: 8px;
+}
+
+.btn-reset:hover {
+    border-color: var(--accent-red);
+    color: var(--accent-red);
+}
+
+.hint-text {
+    font-size: 11px;
+    color: var(--text-secondary);
+    text-align: center;
+    margin-top: 8px;
+    line-height: 1.4;
+}
+
+/* -------------------- 클래스(모션) 카드 : Teachable Machine의 "학과 추가" 구조와 동일 -------------------- */
+#classListContainer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.class-card {
+    background: var(--bg-root);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 12px;
+}
+
+.class-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.class-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+    word-break: break-all;
+}
+
+.class-card-actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.icon-btn {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    font-size: 11px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    flex-shrink: 0;
+}
+
+.icon-btn:hover {
+    border-color: var(--accent-cyan);
+    color: var(--accent-cyan);
+}
+
+.btn-train-class {
+    width: 100%;
+    background: linear-gradient(135deg, #00B8D4, #00E5FF);
+    color: #001217;
+    margin-bottom: 8px;
+}
+
+.btn-train-class.btn-training-active {
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25), 0 0 18px rgba(255, 82, 82, 0.6);
+    animation: pulse-record 0.9s infinite ease-in-out;
+}
+
+@keyframes pulse-record {
+    0%   { filter: brightness(1); }
+    50%  { filter: brightness(1.25); }
+    100% { filter: brightness(1); }
+}
+
+.class-sample-count {
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.class-sample-count b {
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+}
+
+.btn-add-class {
+    width: 100%;
+    background: linear-gradient(135deg, #2E7D32, #00E676);
+    color: #00170A;
+}
+
+.predicted-label-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.predicted-label-row .motion-name {
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--text-primary);
+}
+
+.predicted-label-row .confidence-pct {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--accent-cyan);
+    font-family: var(--font-mono);
+}
+
+.progress-track {
+    width: 100%;
+    height: 14px;
+    background: var(--bg-root);
+    border-radius: 999px;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+}
+
+.progress-fill {
+    height: 100%;
+    width: 0%;
+    background-color: #616161;
+    border-radius: 999px;
+    transition: width 0.15s ease-out, background-color 0.2s ease;
+}
+
+.api-status-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    background: var(--bg-root);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+}
+
+.api-status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent-red);
+    flex-shrink: 0;
+    transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.api-status-dot.connected {
+    background: var(--accent-green);
+    box-shadow: 0 0 8px rgba(0, 230, 118, 0.8);
+}
+
+.api-status-text {
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.text-input {
+    width: 100%;
+    background: var(--bg-root);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    padding: 10px 12px;
+    font-size: 12px;
+    font-family: var(--font-mono);
+    margin-bottom: 10px;
+}
+
+.text-input:focus {
+    outline: none;
+    border-color: var(--accent-cyan);
+}
+
+.api-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.btn-save-api {
+    background: linear-gradient(135deg, #2979FF, #448AFF);
+    color: #ffffff;
+}
+
+.btn-test-api {
+    background: transparent;
+    border: 1px solid var(--accent-green);
+    color: var(--accent-green);
+}
+
+.endpoint-hint-box {
+    background: var(--bg-root);
+    border: 1px dashed var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    line-height: 1.6;
+    word-break: break-all;
+    margin-top: 8px;
+}
+
+.endpoint-hint-box b {
+    color: var(--accent-cyan);
+    font-family: var(--font-mono);
+}
+
+.terminal-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.terminal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.btn-clear-log {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+}
+
+#debugTerminal {
+    background: #05070C;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    height: 220px;
+    overflow-y: auto;
+    padding: 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+}
+
+.log-line {
+    padding: 2px 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+    line-height: 1.5;
+}
+
+.log-info    { color: #8A94A6; }
+.log-success { color: #00E676; }
+.log-warning { color: #FFC107; }
+.log-error   { color: #FF5252; }
+
+#debugTerminal::-webkit-scrollbar {
+    width: 6px;
+}
+#debugTerminal::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 3px;
+}
+</style>
+</head>
+<body>
+
+<div class="app-container">
+
+    <header class="app-header">
+        <div class="title-group">
+            <h1>PonyBot <span>Motion Controller</span></h1>
+            <p>Teachable Machine과 동일한 사용법 + 구도 독립적 각도 인식 + 바운더리엑스 웹훅 API 연동</p>
+        </div>
+        <div class="badge-group">
+            <span class="badge">MediaPipe Tasks Vision</span>
+            <span class="badge">TensorFlow.js KNN</span>
+            <span class="badge">Webhook API</span>
+        </div>
+    </header>
+
+    <main class="dashboard-grid">
+
+        <section class="video-panel">
+            <div class="panel-title"><span class="dot"></span> Live Camera Feed</div>
+
+            <div class="video-wrapper">
+                <video id="webcamVideo" autoplay muted playsinline></video>
+                <canvas id="outputCanvas"></canvas>
+                <div class="no-person-overlay" id="noPersonOverlay">인식된 사람이 없습니다</div>
+                <div class="model-loading-overlay" id="modelLoadingOverlay">
+                    <div class="loading-spinner"></div>
+                    <p>AI 포즈 인식 모델을 불러오는 중입니다...</p>
+                    <p class="loading-sub">최초 접속 시 모델 파일(수 MB) 다운로드로 몇 초 걸릴 수 있어요</p>
+                </div>
+            </div>
+
+            <div class="feature-card">
+                <div class="panel-title"><span class="dot" style="background:var(--accent-magenta);"></span> 실시간 특징 벡터 (필터링된 관절 각도)</div>
+                <div class="angle-grid">
+                    <div class="angle-item"><div class="angle-label">L-Elbow</div><div class="angle-value" id="angleLeftElbow">--</div></div>
+                    <div class="angle-item"><div class="angle-label">R-Elbow</div><div class="angle-value" id="angleRightElbow">--</div></div>
+                    <div class="angle-item"><div class="angle-label">L-Shoulder</div><div class="angle-value" id="angleLeftShoulder">--</div></div>
+                    <div class="angle-item"><div class="angle-label">R-Shoulder</div><div class="angle-value" id="angleRightShoulder">--</div></div>
+                    <div class="angle-item"><div class="angle-label">L-Hip</div><div class="angle-value" id="angleLeftHip">--</div></div>
+                    <div class="angle-item"><div class="angle-label">R-Hip</div><div class="angle-value" id="angleRightHip">--</div></div>
+                    <div class="angle-item"><div class="angle-label">L-Knee</div><div class="angle-value" id="angleLeftKnee">--</div></div>
+                    <div class="angle-item"><div class="angle-label">R-Knee</div><div class="angle-value" id="angleRightKnee">--</div></div>
+                </div>
+            </div>
+        </section>
+
+        <section class="control-panel">
+
+            <div class="control-card">
+                <div class="panel-title"><span class="dot" style="background:var(--accent-cyan);"></span> 모션 학습 (Teachable Machine과 동일한 방식)</div>
+                <div id="classListContainer"></div>
+                <button id="addClassBtn" class="btn btn-add-class">+ 클래스 추가</button>
+                <button id="resetTrainingBtn" class="btn btn-reset">↺ 전체 학습 데이터 초기화</button>
+                <p class="hint-text">Teachable Machine처럼 클래스를 원하는 만큼 추가한 뒤, 각 클래스의 학습 버튼을 누르고 있는 동안 포즈가 실시간으로 기록·학습됩니다. 다양한 각도에서 3~5초씩 학습시켜 주세요.</p>
+            </div>
+
+            <div class="control-card">
+                <div class="panel-title"><span class="dot" style="background:var(--accent-green);"></span> 실시간 예측 결과 (미리보기)</div>
+                <div class="predicted-label-row">
+                    <span class="motion-name" id="predictedMotionLabel">대기 중...</span>
+                    <span class="confidence-pct" id="confidenceText">0%</span>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill" id="confidenceBarFill"></div>
+                </div>
+            </div>
+
+            <div class="control-card">
+                <div class="panel-title"><span class="dot" style="background:var(--accent-blue);"></span> 모션 인식 API (바운더리엑스 웹훅 연동)</div>
+                <div class="api-status-row">
+                    <span class="api-status-dot" id="webhookStatusDot"></span>
+                    <span class="api-status-text" id="webhookStatusText">API 주소가 설정되지 않음</span>
+                </div>
+                <input type="text" id="webhookUrlInput" class="text-input" placeholder="예: https://ponybot-api.내이름.workers.dev">
+                <div class="api-buttons">
+                    <button id="saveWebhookBtn" class="btn btn-save-api">주소 저장</button>
+                    <button id="testWebhookBtn" class="btn btn-test-api">테스트 전송</button>
+                </div>
+                <div class="endpoint-hint-box">
+                    바운더리엑스 웹훅 입력창에는 아래 주소를 넣으세요:<br>
+                    <b id="latestEndpointHint">[주소 저장 후 표시됨]</b>
+                </div>
+            </div>
+
+            <div class="control-card terminal-card">
+                <div class="terminal-header">
+                    <div class="panel-title" style="margin-bottom:0;"><span class="dot" style="background:var(--text-secondary);"></span> Debug Terminal</div>
+                    <button id="clearLogBtn" class="btn-clear-log">Clear</button>
+                </div>
+                <div id="debugTerminal"></div>
+            </div>
+
+        </section>
+    </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.mjs" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/knn-classifier/dist/knn-classifier.min.js" crossorigin="anonymous"></script>
+
+<script>
+'use strict';
+
+/* =========================================================================
+   0. DOM 요소 참조 캐싱
+   ========================================================================= */
+const videoElement           = document.getElementById('webcamVideo');
+const canvasElement          = document.getElementById('outputCanvas');
+const canvasCtx              = canvasElement.getContext('2d');
+const noPersonOverlayEl      = document.getElementById('noPersonOverlay');
+const modelLoadingOverlayEl  = document.getElementById('modelLoadingOverlay');
+
+const classListContainerEl  = document.getElementById('classListContainer');
+const addClassBtnEl         = document.getElementById('addClassBtn');
+const resetTrainingBtnEl    = document.getElementById('resetTrainingBtn');
+
+const predictedMotionLabelEl = document.getElementById('predictedMotionLabel');
+const confidenceTextEl       = document.getElementById('confidenceText');
+const confidenceBarFillEl    = document.getElementById('confidenceBarFill');
+
+const webhookStatusDotEl    = document.getElementById('webhookStatusDot');
+const webhookStatusTextEl   = document.getElementById('webhookStatusText');
+const webhookUrlInputEl     = document.getElementById('webhookUrlInput');
+const saveWebhookBtnEl      = document.getElementById('saveWebhookBtn');
+const testWebhookBtnEl      = document.getElementById('testWebhookBtn');
+const latestEndpointHintEl  = document.getElementById('latestEndpointHint');
+
+const debugTerminalEl       = document.getElementById('debugTerminal');
+const clearLogBtnEl         = document.getElementById('clearLogBtn');
+
+const angleDisplayEls = {
+    leftElbow:     document.getElementById('angleLeftElbow'),
+    rightElbow:    document.getElementById('angleRightElbow'),
+    leftShoulder:  document.getElementById('angleLeftShoulder'),
+    rightShoulder: document.getElementById('angleRightShoulder'),
+    leftHip:       document.getElementById('angleLeftHip'),
+    rightHip:      document.getElementById('angleRightHip'),
+    leftKnee:      document.getElementById('angleLeftKnee'),
+    rightKnee:     document.getElementById('angleRightKnee')
+};
+
+/* =========================================================================
+   1. 전역 상태 변수
+   ========================================================================= */
+let activeTrainingClass = null;      // 현재 학습 중인 클래스 객체. null이면 학습 중이 아님
+let trainingFrameLogCounter = 0;
+let classList = [];                  // Teachable Machine의 "클래스" 목록 (동적으로 추가/삭제 가능)
+let classIdCounter = 0;
+
+let poseLandmarkerInstance = null;
+let mediaStreamInstance = null;
+let animationFrameId = null;
+let lastVideoTimestamp = -1;
+let myKnnClassifier = null;
+const K_NEIGHBORS = 3;
+
+const FILTER_WINDOW_SIZE = 7;
+const angleQueues = {
+    leftElbow: [],
+    rightElbow: [],
+    leftShoulder: [],
+    rightShoulder: [],
+    leftHip: [],
+    rightHip: [],
+    leftKnee: [],
+    rightKnee: []
+};
+
+// --- 바운더리엑스 웹훅 API 연동 상태 ---
+let webhookBaseUrl = '';
+let isWebhookConfigured = false;
+
+// --- 디바운싱(Debouncing) 방어 코드용 상태 ---
+let lastSentMotion = null;
+let lastSentTimestamp = 0;
+const SEND_INTERVAL_MS = 500;
+const CONFIDENCE_THRESHOLD_PERCENT = 70;
+
+/* =========================================================================
+   2. 디버그 터미널 로그 유틸리티
+   ========================================================================= */
+function logToTerminal(message, type) {
+    const logType = type || 'info';
+    const now = new Date();
+    const timestamp = now.toLocaleTimeString('ko-KR', { hour12: false });
+
+    const logLine = document.createElement('div');
+    logLine.className = 'log-line log-' + logType;
+    logLine.textContent = '[' + timestamp + '] ' + message;
+
+    debugTerminalEl.appendChild(logLine);
+    debugTerminalEl.scrollTop = debugTerminalEl.scrollHeight;
+
+    while (debugTerminalEl.childNodes.length > 200) {
+        debugTerminalEl.removeChild(debugTerminalEl.firstChild);
+    }
+}
+
+clearLogBtnEl.addEventListener('click', function () {
+    debugTerminalEl.innerHTML = '';
+    logToTerminal('로그가 초기화되었습니다.', 'info');
+});
+
+/* =========================================================================
+   3. 구도 독립적 특징 추출 로직 (각도 계산 + 이동 평균 필터)
+   ========================================================================= */
+function calculateAngle(pointA, pointB, pointC) {
+    const radiansBC = Math.atan2((pointC.y - pointB.y), (pointC.x - pointB.x));
+    const radiansBA = Math.atan2((pointA.y - pointB.y), (pointA.x - pointB.x));
+    const radiansDiff = (radiansBC - radiansBA);
+
+    let angleDegree = Math.abs((radiansDiff * 180.0) / Math.PI);
+
+    if (angleDegree > 180.0) {
+        angleDegree = (360.0 - angleDegree);
+    }
+
+    return angleDegree;
+}
+
+function applyMovingAverageFilter(queueKey, newValue) {
+    const queue = angleQueues[queueKey];
+
+    queue.push(newValue);
+
+    if (queue.length > FILTER_WINDOW_SIZE) {
+        queue.shift();
+    }
+
+    let sumOfAngles = 0;
+    for (let i = 0; i < queue.length; i++) {
+        sumOfAngles = (sumOfAngles + queue[i]);
+    }
+    const averagedAngle = (sumOfAngles / queue.length);
+
+    return averagedAngle;
+}
+
+function extractFilteredFeatureVector(landmarks) {
+    const leftShoulder  = landmarks[11];
+    const rightShoulder = landmarks[12];
+    const leftElbow     = landmarks[13];
+    const rightElbow    = landmarks[14];
+    const leftWrist     = landmarks[15];
+    const rightWrist    = landmarks[16];
+    const leftHip       = landmarks[23];
+    const rightHip      = landmarks[24];
+    const leftKnee      = landmarks[25];
+    const rightKnee     = landmarks[26];
+    const leftAnkle     = landmarks[27];
+    const rightAnkle    = landmarks[28];
+
+    const rawAngles = {
+        leftElbow:     calculateAngle(leftShoulder, leftElbow, leftWrist),
+        rightElbow:    calculateAngle(rightShoulder, rightElbow, rightWrist),
+        leftShoulder:  calculateAngle(leftElbow, leftShoulder, leftHip),
+        rightShoulder: calculateAngle(rightElbow, rightShoulder, rightHip),
+        leftHip:       calculateAngle(leftShoulder, leftHip, leftKnee),
+        rightHip:      calculateAngle(rightShoulder, rightHip, rightKnee),
+        leftKnee:      calculateAngle(leftHip, leftKnee, leftAnkle),
+        rightKnee:     calculateAngle(rightHip, rightKnee, rightAnkle)
+    };
+
+    const filteredAngles = {
+        leftElbow:     applyMovingAverageFilter('leftElbow', rawAngles.leftElbow),
+        rightElbow:    applyMovingAverageFilter('rightElbow', rawAngles.rightElbow),
+        leftShoulder:  applyMovingAverageFilter('leftShoulder', rawAngles.leftShoulder),
+        rightShoulder: applyMovingAverageFilter('rightShoulder', rawAngles.rightShoulder),
+        leftHip:       applyMovingAverageFilter('leftHip', rawAngles.leftHip),
+        rightHip:      applyMovingAverageFilter('rightHip', rawAngles.rightHip),
+        leftKnee:      applyMovingAverageFilter('leftKnee', rawAngles.leftKnee),
+        rightKnee:     applyMovingAverageFilter('rightKnee', rawAngles.rightKnee)
+    };
+
+    updateAngleDebugDisplay(filteredAngles);
+
+    const featureVector = [
+        filteredAngles.leftElbow,
+        filteredAngles.rightElbow,
+        filteredAngles.leftShoulder,
+        filteredAngles.rightShoulder,
+        filteredAngles.leftHip,
+        filteredAngles.rightHip,
+        filteredAngles.leftKnee,
+        filteredAngles.rightKnee
+    ];
+
+    return featureVector;
+}
+
+function isPoseValid(landmarks) {
+    // 상반신(어깨/팔꿈치/손목/골반) 8개 관절만 필수로 확인합니다.
+    // 노트북 웹캠처럼 다리/발목이 화면 밖으로 나가는 일반적인 구도에서도 정상 동작하게 하기 위함입니다.
+    const coreRequiredIndices = [11, 12, 13, 14, 15, 16, 23, 24];
+    const VISIBILITY_THRESHOLD = 0.3;
+
+    for (let i = 0; i < coreRequiredIndices.length; i++) {
+        const landmark = landmarks[coreRequiredIndices[i]];
+        if (!landmark) {
+            return false;
+        }
+        if ((landmark.visibility !== undefined) && (landmark.visibility < VISIBILITY_THRESHOLD)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function updateAngleDebugDisplay(filteredAngles) {
+    angleDisplayEls.leftElbow.textContent     = Math.round(filteredAngles.leftElbow) + '°';
+    angleDisplayEls.rightElbow.textContent    = Math.round(filteredAngles.rightElbow) + '°';
+    angleDisplayEls.leftShoulder.textContent  = Math.round(filteredAngles.leftShoulder) + '°';
+    angleDisplayEls.rightShoulder.textContent = Math.round(filteredAngles.rightShoulder) + '°';
+    angleDisplayEls.leftHip.textContent       = Math.round(filteredAngles.leftHip) + '°';
+    angleDisplayEls.rightHip.textContent      = Math.round(filteredAngles.rightHip) + '°';
+    angleDisplayEls.leftKnee.textContent      = Math.round(filteredAngles.leftKnee) + '°';
+    angleDisplayEls.rightKnee.textContent     = Math.round(filteredAngles.rightKnee) + '°';
+}
+
+/* =========================================================================
+   4. TensorFlow.js + KNN 실시간 학습 / 예측 엔진
+   ========================================================================= */
+async function initKnnClassifier() {
+    await tf.ready();
+    myKnnClassifier = knnClassifier.create();
+    logToTerminal('TensorFlow.js 백엔드(' + tf.getBackend() + ') 및 KNN 분류기가 초기화되었습니다.', 'success');
+}
+
+function addTrainingExample(featureVector, classData) {
+    const exampleTensor = tf.tensor1d(featureVector);
+    myKnnClassifier.addExample(exampleTensor, classData.name);
+
+    classData.sampleCount = classData.sampleCount + 1;
+    classData.countEl.textContent = String(classData.sampleCount);
+}
+
+async function predictMotion(featureVector) {
+    if (!myKnnClassifier || myKnnClassifier.getNumClasses() === 0) {
+        return;
+    }
+
+    const inputTensor = tf.tensor1d(featureVector);
+
+    try {
+        const result = await myKnnClassifier.predictClass(inputTensor, K_NEIGHBORS);
+        const confidenceRatio = result.confidences[result.label];
+        const confidencePercent = Math.round((confidenceRatio * 100));
+
+        updateConfidenceUI(result.label, confidencePercent);
+        handleWebhookTransmission(result.label, confidencePercent);
+    } catch (error) {
+        logToTerminal('예측 중 오류 발생: ' + error.message, 'error');
+    } finally {
+        inputTensor.dispose();
+    }
+}
+
+function updateConfidenceUI(label, confidencePercent) {
+    predictedMotionLabelEl.textContent = label;
+    confidenceBarFillEl.style.width = confidencePercent + '%';
+    confidenceTextEl.textContent = confidencePercent + '%';
+
+    if (confidencePercent >= 80) {
+        confidenceBarFillEl.style.backgroundColor = 'var(--accent-green)';
+    } else if (confidencePercent >= 50) {
+        confidenceBarFillEl.style.backgroundColor = 'var(--accent-yellow)';
+    } else {
+        confidenceBarFillEl.style.backgroundColor = 'var(--accent-red)';
+    }
+}
+
+function resetConfidenceUI() {
+    predictedMotionLabelEl.textContent = '대기 중...';
+    confidenceBarFillEl.style.width = '0%';
+    confidenceBarFillEl.style.backgroundColor = '#616161';
+    confidenceTextEl.textContent = '0%';
+}
+
+/* =========================================================================
+   5. MediaPipe Tasks Vision 기반 포즈 인식 파이프라인
+   ========================================================================= */
+const TASKS_VISION_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
+const POSE_MODEL_ASSET_URL  = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+const POSE_CONNECTIONS_LIST = [
+    [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+    [11, 23], [12, 24], [23, 24],
+    [23, 25], [25, 27], [27, 29], [27, 31], [29, 31],
+    [24, 26], [26, 28], [28, 30], [28, 32], [30, 32],
+    [15, 17], [15, 19], [15, 21], [17, 19],
+    [16, 18], [16, 20], [16, 22], [18, 20],
+    [0, 1], [1, 2], [2, 3], [3, 7],
+    [0, 4], [4, 5], [5, 6], [6, 8],
+    [9, 10]
+];
+
+function withTimeout(promise, timeoutMs, timeoutMessage) {
+    return Promise.race([
+        promise,
+        new Promise(function (_, reject) {
+            setTimeout(function () {
+                reject(new Error(timeoutMessage));
+            }, timeoutMs);
+        })
+    ]);
+}
+
+async function initPoseLandmarkerWithFallback() {
+    logToTerminal('AI 포즈 인식 모델(WASM/Task 파일)을 불러오는 중입니다...', 'info');
+
+    const visionFileset = await FilesetResolver.forVisionTasks(TASKS_VISION_WASM_URL);
+    logToTerminal('WASM 파일셋 로딩 완료. PoseLandmarker 생성을 시도합니다...', 'info');
+
+    try {
+        poseLandmarkerInstance = await PoseLandmarker.createFromOptions(visionFileset, {
+            baseOptions: {
+                modelAssetPath: POSE_MODEL_ASSET_URL,
+                delegate: 'GPU'
+            },
+            runningMode: 'VIDEO',
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.5,
+            minPosePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        logToTerminal('Pose Landmarker 모델 로딩 완료 (GPU 가속 모드).', 'success');
+    } catch (gpuError) {
+        logToTerminal('GPU 가속 모드 초기화 실패 (' + gpuError.message + '). CPU 모드로 자동 재시도합니다...', 'warning');
+        poseLandmarkerInstance = await PoseLandmarker.createFromOptions(visionFileset, {
+            baseOptions: {
+                modelAssetPath: POSE_MODEL_ASSET_URL,
+                delegate: 'CPU'
+            },
+            runningMode: 'VIDEO',
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.5,
+            minPosePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        logToTerminal('Pose Landmarker 모델 로딩 완료 (CPU 모드).', 'success');
+    }
+}
+
+async function startWebcamStream() {
+    try {
+        mediaStreamInstance = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+            audio: false
+        });
+
+        videoElement.srcObject = mediaStreamInstance;
+
+        await new Promise(function (resolve) {
+            if (videoElement.readyState >= 1) {
+                canvasElement.width = videoElement.videoWidth;
+                canvasElement.height = videoElement.videoHeight;
+                resolve();
+            } else {
+                videoElement.onloadedmetadata = function () {
+                    canvasElement.width = videoElement.videoWidth;
+                    canvasElement.height = videoElement.videoHeight;
+                    resolve();
+                };
+            }
+        });
+
+        await videoElement.play();
+
+        logToTerminal('웹캠 스트림이 정상적으로 시작되었습니다. (해상도: ' + videoElement.videoWidth + 'x' + videoElement.videoHeight + ')', 'success');
+    } catch (error) {
+        logToTerminal('웹캠 접근 실패: ' + error.message + ' (브라우저 카메라 권한을 확인해주세요)', 'error');
+        throw error;
+    }
+}
+
+function drawSkeletonOnCanvas(landmarks) {
+    canvasCtx.lineWidth = 3;
+    canvasCtx.strokeStyle = '#00E5FF';
+
+    for (let i = 0; i < POSE_CONNECTIONS_LIST.length; i++) {
+        const startIdx = POSE_CONNECTIONS_LIST[i][0];
+        const endIdx = POSE_CONNECTIONS_LIST[i][1];
+        const startPoint = landmarks[startIdx];
+        const endPoint = landmarks[endIdx];
+
+        if (!startPoint || !endPoint) {
+            continue;
+        }
+
+        canvasCtx.beginPath();
+        canvasCtx.moveTo((startPoint.x * canvasElement.width), (startPoint.y * canvasElement.height));
+        canvasCtx.lineTo((endPoint.x * canvasElement.width), (endPoint.y * canvasElement.height));
+        canvasCtx.stroke();
+    }
+
+    canvasCtx.fillStyle = '#FF4081';
+    for (let i = 0; i < landmarks.length; i++) {
+        const point = landmarks[i];
+        const pixelX = (point.x * canvasElement.width);
+        const pixelY = (point.y * canvasElement.height);
+
+        canvasCtx.beginPath();
+        canvasCtx.arc(pixelX, pixelY, 4, 0, (2 * Math.PI));
+        canvasCtx.fill();
+    }
+}
+
+function processDetectionResult(result) {
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+    const hasPose = (result.landmarks && result.landmarks.length > 0);
+
+    if (hasPose && isPoseValid(result.landmarks[0])) {
+        noPersonOverlayEl.classList.remove('visible');
+
+        const landmarks = result.landmarks[0];
+
+        drawSkeletonOnCanvas(landmarks);
+
+        const featureVector = extractFilteredFeatureVector(landmarks);
+
+        if (activeTrainingClass !== null) {
+            addTrainingExample(featureVector, activeTrainingClass);
+
+            trainingFrameLogCounter++;
+            if ((trainingFrameLogCounter % 10) === 0) {
+                logToTerminal('[학습] "' + activeTrainingClass.name + '" 샘플 추가 중... (누적 ' + trainingFrameLogCounter + ' 프레임)', 'success');
+            }
+        } else {
+            predictMotion(featureVector);
+        }
+    } else {
+        noPersonOverlayEl.classList.add('visible');
+    }
+
+    canvasCtx.restore();
+}
+
+function renderLoop() {
+    if (poseLandmarkerInstance && videoElement.readyState >= 2 && videoElement.currentTime !== lastVideoTimestamp) {
+        lastVideoTimestamp = videoElement.currentTime;
+        try {
+            const nowMs = performance.now();
+            const detectionResult = poseLandmarkerInstance.detectForVideo(videoElement, nowMs);
+            processDetectionResult(detectionResult);
+        } catch (detectionError) {
+            logToTerminal('프레임 처리 중 오류: ' + detectionError.message, 'error');
+        }
+    }
+    animationFrameId = requestAnimationFrame(renderLoop);
+}
+
+function hideModelLoadingOverlay() {
+    modelLoadingOverlayEl.classList.add('hidden');
+}
+
+function showModelLoadingError(message) {
+    modelLoadingOverlayEl.classList.remove('hidden');
+    modelLoadingOverlayEl.classList.add('error-state');
+    modelLoadingOverlayEl.innerHTML = '<p>⚠ ' + message + '</p>';
+}
+
+/* =========================================================================
+   6. 바운더리엑스 웹훅 API 연동
+   ========================================================================= */
+function updateWebhookStatusUI() {
+    if (isWebhookConfigured) {
+        webhookStatusDotEl.classList.add('connected');
+        webhookStatusTextEl.textContent = '설정됨: ' + webhookBaseUrl;
+        latestEndpointHintEl.textContent = webhookBaseUrl + '/latest';
+    } else {
+        webhookStatusDotEl.classList.remove('connected');
+        webhookStatusTextEl.textContent = 'API 주소가 설정되지 않음';
+        latestEndpointHintEl.textContent = '[주소 저장 후 표시됨]';
+    }
+}
+
+function loadSavedWebhookUrl() {
+    try {
+        const saved = localStorage.getItem('ponybot_webhook_base_url');
+        if (saved) {
+            webhookBaseUrl = saved;
+            isWebhookConfigured = true;
+            webhookUrlInputEl.value = saved;
+        }
+    } catch (storageError) {
+        logToTerminal('저장된 API 주소를 불러오지 못했습니다: ' + storageError.message, 'warning');
+    }
+    updateWebhookStatusUI();
+}
+
+saveWebhookBtnEl.addEventListener('click', function () {
+    const rawValue = webhookUrlInputEl.value.trim();
+    const cleanedValue = rawValue.replace(/\/+$/, '');
+
+    if ((cleanedValue.indexOf('http://') !== 0) && (cleanedValue.indexOf('https://') !== 0)) {
+        alert('올바른 URL을 입력해주세요. (예: https://ponybot-api.내이름.workers.dev)');
+        return;
+    }
+
+    webhookBaseUrl = cleanedValue;
+    isWebhookConfigured = true;
+
+    try {
+        localStorage.setItem('ponybot_webhook_base_url', webhookBaseUrl);
+    } catch (storageError) {
+        logToTerminal('API 주소 저장 중 경고: ' + storageError.message, 'warning');
+    }
+
+    updateWebhookStatusUI();
+    logToTerminal('웹훅 API 주소가 저장되었습니다: ' + webhookBaseUrl, 'success');
+});
+
+testWebhookBtnEl.addEventListener('click', async function () {
+    if (!isWebhookConfigured) {
+        alert('먼저 API 주소를 저장해주세요.');
+        return;
+    }
+    logToTerminal('테스트 패킷을 전송합니다...', 'info');
+    await sendMotionToWebhook('테스트모션', 99);
+});
+
+async function sendMotionToWebhook(motionLabel, confidencePercent) {
+    if (!isWebhookConfigured) {
+        return;
+    }
+
+    const packetObject = {
+        motion: motionLabel,
+        confidence: confidencePercent,
+        timestamp: Date.now()
+    };
+
+    try {
+        const response = await fetch(webhookBaseUrl + '/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(packetObject)
+        });
+
+        if (response.ok) {
+            logToTerminal('[송신 성공] -> ' + JSON.stringify(packetObject), 'success');
+        } else {
+            logToTerminal('[송신 실패] 서버 응답 코드: ' + response.status, 'error');
+        }
+    } catch (error) {
+        logToTerminal('웹훅 전송 실패: ' + error.message + ' (Worker 주소/CORS 설정을 확인하세요)', 'error');
+    }
+}
+
+function handleWebhookTransmission(motionLabel, confidencePercent) {
+    if (!isWebhookConfigured) {
+        return;
+    }
+    if (confidencePercent < CONFIDENCE_THRESHOLD_PERCENT) {
+        return;
+    }
+
+    const currentTimestamp = Date.now();
+    const isMotionChanged = (motionLabel !== lastSentMotion);
+    const isIntervalPassed = ((currentTimestamp - lastSentTimestamp) >= SEND_INTERVAL_MS);
+
+    if (isMotionChanged && isIntervalPassed) {
+        sendMotionToWebhook(motionLabel, confidencePercent);
+        lastSentMotion = motionLabel;
+        lastSentTimestamp = currentTimestamp;
+    }
+}
+
+/* =========================================================================
+   7. [핵심 변경] Teachable Machine과 동일한 "클래스 추가" 방식의 동적 학습 UI
+   ========================================================================= */
+function startTraining(classData) {
+    activeTrainingClass = classData;
+    trainingFrameLogCounter = 0;
+    classData.trainBtnEl.classList.add('btn-training-active');
+    logToTerminal('"' + classData.name + '" 학습을 시작합니다. 원하는 포즈를 취해주세요.', 'info');
+}
+
+function stopTraining() {
+    if (activeTrainingClass !== null) {
+        logToTerminal('"' + activeTrainingClass.name + '" 학습을 종료했습니다.', 'info');
+        activeTrainingClass.trainBtnEl.classList.remove('btn-training-active');
+    }
+    activeTrainingClass = null;
+}
+
+/**
+ * Teachable Machine의 클래스 카드(이름 + 학습 버튼 + 샘플 수)와 동일한 구조의
+ * 카드를 하나 생성하여 화면에 추가하고, 이벤트를 모두 연결합니다.
+ */
+function createClassCard(initialName) {
+    classIdCounter++;
+    const classId = 'class_' + classIdCounter;
+
+    const cardEl = document.createElement('div');
+    cardEl.className = 'class-card';
+    cardEl.dataset.classId = classId;
+
+    const headerEl = document.createElement('div');
+    headerEl.className = 'class-card-header';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'class-name';
+    nameEl.textContent = initialName;
+
+    const actionsEl = document.createElement('div');
+    actionsEl.className = 'class-card-actions';
+
+    const renameBtnEl = document.createElement('button');
+    renameBtnEl.className = 'icon-btn';
+    renameBtnEl.type = 'button';
+    renameBtnEl.textContent = '✎';
+    renameBtnEl.title = '이름 변경';
+
+    const deleteBtnEl = document.createElement('button');
+    deleteBtnEl.className = 'icon-btn';
+    deleteBtnEl.type = 'button';
+    deleteBtnEl.textContent = '✕';
+    deleteBtnEl.title = '클래스 삭제';
+
+    actionsEl.appendChild(renameBtnEl);
+    actionsEl.appendChild(deleteBtnEl);
+    headerEl.appendChild(nameEl);
+    headerEl.appendChild(actionsEl);
+
+    const trainBtnEl = document.createElement('button');
+    trainBtnEl.type = 'button';
+    trainBtnEl.className = 'btn btn-train-class';
+    trainBtnEl.innerHTML = '● 학습<br><small style="font-weight:500;opacity:0.8;">(누르고 있기)</small>';
+
+    const countRowEl = document.createElement('div');
+    countRowEl.className = 'class-sample-count';
+    const countLabelText = document.createTextNode('샘플 수 : ');
+    const countValueEl = document.createElement('b');
+    countValueEl.textContent = '0';
+    countRowEl.appendChild(countLabelText);
+    countRowEl.appendChild(countValueEl);
+
+    cardEl.appendChild(headerEl);
+    cardEl.appendChild(trainBtnEl);
+    cardEl.appendChild(countRowEl);
+
+    const classData = {
+        id: classId,
+        name: initialName,
+        sampleCount: 0,
+        cardEl: cardEl,
+        nameEl: nameEl,
+        countEl: countValueEl,
+        trainBtnEl: trainBtnEl
+    };
+
+    trainBtnEl.addEventListener('mousedown', function () { startTraining(classData); });
+    trainBtnEl.addEventListener('mouseup', stopTraining);
+    trainBtnEl.addEventListener('mouseleave', stopTraining);
+    trainBtnEl.addEventListener('touchstart', function (e) { e.preventDefault(); startTraining(classData); }, { passive: false });
+    trainBtnEl.addEventListener('touchend', function (e) { e.preventDefault(); stopTraining(); }, { passive: false });
+
+    renameBtnEl.addEventListener('click', function () {
+        const newName = prompt('새 클래스 이름을 입력하세요.', classData.name);
+        if (newName === null) {
+            return;
+        }
+        const trimmedName = newName.trim();
+        if (trimmedName.length === 0 || trimmedName === classData.name) {
+            return;
+        }
+        const isDuplicate = classList.some(function (c) { return (c.id !== classData.id) && (c.name === trimmedName); });
+        if (isDuplicate) {
+            alert('이미 존재하는 이름입니다. 다른 이름을 사용해주세요.');
+            return;
+        }
+        if (classData.sampleCount > 0) {
+            alert('학습 데이터가 이미 있는 클래스는 이름을 바꿀 수 없습니다.\n먼저 삭제한 뒤 새 이름으로 다시 만들어주세요.');
+            return;
+        }
+        classData.name = trimmedName;
+        classData.nameEl.textContent = trimmedName;
+        logToTerminal('클래스 이름이 "' + trimmedName + '"(으)로 변경되었습니다.', 'info');
+    });
+
+    deleteBtnEl.addEventListener('click', function () {
+        const confirmDelete = confirm('"' + classData.name + '" 클래스와 학습된 데이터를 삭제하시겠습니까?');
+        if (!confirmDelete) {
+            return;
+        }
+        if (myKnnClassifier) {
+            try {
+                myKnnClassifier.clearClass(classData.name);
+            } catch (clearError) {
+                // 아직 학습 데이터가 없는 클래스라면 clearClass가 예외를 던질 수 있으므로 무시합니다.
+            }
+        }
+        classList = classList.filter(function (c) { return c.id !== classData.id; });
+        cardEl.remove();
+        if (activeTrainingClass !== null && activeTrainingClass.id === classData.id) {
+            activeTrainingClass = null;
+        }
+        logToTerminal('"' + classData.name + '" 클래스가 삭제되었습니다.', 'warning');
+    });
+
+    classList.push(classData);
+    classListContainerEl.appendChild(cardEl);
+
+    return classData;
+}
+
+addClassBtnEl.addEventListener('click', function () {
+    const defaultName = '클래스 ' + (classList.length + 1);
+    const newName = prompt('새 클래스의 이름을 입력하세요. (예: 왼팔 들기, 앉기 등)', defaultName);
+    if (newName === null) {
+        return;
+    }
+    const trimmedName = newName.trim();
+    if (trimmedName.length === 0) {
+        return;
+    }
+    const isDuplicate = classList.some(function (c) { return c.name === trimmedName; });
+    if (isDuplicate) {
+        alert('이미 존재하는 이름입니다. 다른 이름을 사용해주세요.');
+        return;
+    }
+    createClassCard(trimmedName);
+    logToTerminal('새 클래스 "' + trimmedName + '"가 추가되었습니다.', 'success');
+});
+
+resetTrainingBtnEl.addEventListener('click', function () {
+    if (!myKnnClassifier) {
+        return;
+    }
+
+    myKnnClassifier.clearAllClasses();
+
+    for (let i = 0; i < classList.length; i++) {
+        classList[i].sampleCount = 0;
+        classList[i].countEl.textContent = '0';
+    }
+
+    lastSentMotion = null;
+    lastSentTimestamp = 0;
+
+    for (const key in angleQueues) {
+        if (Object.prototype.hasOwnProperty.call(angleQueues, key)) {
+            angleQueues[key] = [];
+        }
+    }
+
+    resetConfidenceUI();
+    logToTerminal('모든 클래스의 학습 데이터와 필터 큐가 초기화되었습니다.', 'warning');
+});
+
+/* =========================================================================
+   8. 애플리케이션 진입점 (Entry Point)
+   ========================================================================= */
+async function initializeApplication() {
+    logToTerminal('애플리케이션을 초기화합니다...', 'info');
+    loadSavedWebhookUrl();
+
+    // Teachable Machine처럼 기본 클래스 2개를 미리 만들어 둡니다. (이름/개수는 자유롭게 변경 가능)
+    createClassCard('클래스 1');
+    createClassCard('클래스 2');
+
+    try {
+        await initKnnClassifier();
+
+        await withTimeout(
+            Promise.all([
+                initPoseLandmarkerWithFallback(),
+                startWebcamStream()
+            ]),
+            20000,
+            '초기화 시간 초과 (20초). 네트워크 상태 또는 카메라 권한을 확인해주세요.'
+        );
+
+        hideModelLoadingOverlay();
+        animationFrameId = requestAnimationFrame(renderLoop);
+
+        logToTerminal('모든 초기화가 완료되었습니다. 모션 학습을 시작해보세요!', 'success');
+    } catch (error) {
+        showModelLoadingError('초기화에 실패했습니다.<br>카메라 권한과 인터넷 연결을 확인한 뒤 새로고침(F5) 해주세요.');
+        logToTerminal('애플리케이션 초기화 실패: ' + error.message, 'error');
+    }
+}
+
+window.addEventListener('DOMContentLoaded', initializeApplication);
+</script>
+
+</body>
+</html>
