@@ -1,0 +1,1458 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>PonyBot Motion Controller | IoT 연동 커스텀 포즈 인식 플랫폼</title>
+
+<style>
+/* =====================================================================
+   1. GLOBAL RESET & CSS VARIABLES (디자인 시스템 정의)
+   ===================================================================== */
+:root {
+    --bg-root: #0A0E17;
+    --bg-card: #141B2D;
+    --bg-card-hover: #1A2338;
+    --border-color: #232B3E;
+    --text-primary: #E4E7EB;
+    --text-secondary: #8A94A6;
+    --accent-cyan: #00E5FF;
+    --accent-magenta: #FF4081;
+    --accent-green: #00E676;
+    --accent-yellow: #FFC107;
+    --accent-red: #FF5252;
+    --accent-blue: #448AFF;
+    --radius-lg: 16px;
+    --radius-md: 12px;
+    --radius-sm: 8px;
+    --font-main: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+    --font-mono: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html, body {
+    background-color: var(--bg-root);
+    color: var(--text-primary);
+    font-family: var(--font-main);
+    min-height: 100vh;
+    line-height: 1.5;
+}
+
+/* =====================================================================
+   2. LAYOUT (전체 앱 컨테이너 및 대시보드 그리드)
+   ===================================================================== */
+.app-container {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 24px 24px 60px 24px;
+}
+
+.app-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 24px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border-color);
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.app-header .title-group h1 {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+}
+
+.app-header .title-group h1 span {
+    color: var(--accent-cyan);
+}
+
+.app-header .title-group p {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-top: 4px;
+}
+
+.badge-group {
+    display: flex;
+    gap: 8px;
+}
+
+.badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    background: var(--bg-card);
+}
+
+.dashboard-grid {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 20px;
+    align-items: start;
+}
+
+@media (max-width: 980px) {
+    .dashboard-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* =====================================================================
+   3. LEFT PANEL - 비디오 & 캔버스 (웹캠 + MediaPipe 스켈레톤 오버레이)
+   ===================================================================== */
+.video-panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+}
+
+.panel-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.panel-title .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent-cyan);
+}
+
+.video-wrapper {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    background: #000000;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+}
+
+/* 비디오와 캔버스를 완전히 동일한 위치에 겹쳐서 렌더링 */
+.video-wrapper video,
+.video-wrapper canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1); /* 셀카 모드처럼 좌우 반전 (video와 canvas 모두 동일하게 반전시켜 정렬 유지) */
+}
+
+.video-wrapper canvas {
+    pointer-events: none; /* 캔버스는 스켈레톤 오버레이 전용이므로 클릭 이벤트 통과 */
+    background: transparent;
+}
+
+.no-person-overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(10, 14, 23, 0.55);
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    z-index: 5;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    pointer-events: none;
+}
+
+.no-person-overlay.visible {
+    opacity: 1;
+}
+
+/* --------- [신규 추가] AI 모델 로딩 오버레이 (모델 다운로드 중 상태 표시) --------- */
+.model-loading-overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: rgba(10, 14, 23, 0.94);
+    z-index: 10;
+    text-align: center;
+    padding: 20px;
+    transition: opacity 0.3s ease;
+}
+
+.model-loading-overlay.hidden {
+    opacity: 0;
+    pointer-events: none;
+    display: none;
+}
+
+.loading-spinner {
+    width: 36px;
+    height: 36px;
+    border: 3px solid var(--border-color);
+    border-top-color: var(--accent-cyan);
+    border-radius: 50%;
+    animation: spin-loading 0.8s linear infinite;
+}
+
+@keyframes spin-loading {
+    to { transform: rotate(360deg); }
+}
+
+.model-loading-overlay p {
+    font-size: 13px;
+    color: var(--text-primary);
+    font-weight: 600;
+    margin: 0;
+}
+
+.model-loading-overlay p.loading-sub {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+
+.model-loading-overlay.error-state {
+    background: rgba(20, 8, 10, 0.96);
+}
+
+.model-loading-overlay.error-state p {
+    color: var(--accent-red);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+/* 실시간 특징 벡터(각도) 표시 카드 */
+.feature-card {
+    margin-top: 16px;
+}
+
+.angle-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.angle-item {
+    background: var(--bg-root);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 8px 6px;
+    text-align: center;
+}
+
+.angle-item .angle-label {
+    font-size: 10px;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+    white-space: nowrap;
+}
+
+.angle-item .angle-value {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--accent-cyan);
+    font-family: var(--font-mono);
+}
+
+/* =====================================================================
+   4. RIGHT PANEL - 컨트롤 카드 공통 스타일
+   ===================================================================== */
+.control-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.control-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 18px;
+}
+
+/* -------------------- 4-1. 모션 학습 카드 -------------------- */
+.training-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.btn {
+    border: none;
+    border-radius: var(--radius-md);
+    padding: 14px 10px;
+    font-family: var(--font-main);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 0.08s ease, filter 0.15s ease, box-shadow 0.15s ease;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+}
+
+.btn:active {
+    transform: scale(0.97);
+}
+
+.btn-motion1 {
+    background: linear-gradient(135deg, #00B8D4, #00E5FF);
+    color: #001217;
+}
+
+.btn-motion2 {
+    background: linear-gradient(135deg, #E91E63, #FF4081);
+    color: #1A0009;
+}
+
+.btn-motion1.btn-training-active,
+.btn-motion2.btn-training-active {
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25), 0 0 18px rgba(255, 82, 82, 0.6);
+    animation: pulse-record 0.9s infinite ease-in-out;
+}
+
+@keyframes pulse-record {
+    0%   { filter: brightness(1); }
+    50%  { filter: brightness(1.25); }
+    100% { filter: brightness(1); }
+}
+
+.btn-reset {
+    width: 100%;
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    padding: 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.btn-reset:hover {
+    border-color: var(--accent-red);
+    color: var(--accent-red);
+}
+
+.hint-text {
+    font-size: 11px;
+    color: var(--text-secondary);
+    text-align: center;
+    margin-top: 8px;
+    line-height: 1.4;
+}
+
+.sample-count-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--border-color);
+}
+
+.sample-count-row b {
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+}
+
+/* -------------------- 4-2. Confidence 프로그레스 바 카드 -------------------- */
+.predicted-label-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.predicted-label-row .motion-name {
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--text-primary);
+}
+
+.predicted-label-row .confidence-pct {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--accent-cyan);
+    font-family: var(--font-mono);
+}
+
+.progress-track {
+    width: 100%;
+    height: 14px;
+    background: var(--bg-root);
+    border-radius: 999px;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+}
+
+.progress-fill {
+    height: 100%;
+    width: 0%;
+    background-color: #616161;
+    border-radius: 999px;
+    transition: width 0.15s ease-out, background-color 0.2s ease;
+}
+
+/* -------------------- 4-3. 블루투스 카드 -------------------- */
+.ble-status-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    background: var(--bg-root);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+}
+
+.ble-status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent-red);
+    flex-shrink: 0;
+    transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ble-status-dot.connected {
+    background: var(--accent-green);
+    box-shadow: 0 0 8px rgba(0, 230, 118, 0.8);
+}
+
+.ble-status-text {
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ble-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.btn-connect {
+    background: linear-gradient(135deg, #2979FF, #448AFF);
+    color: #ffffff;
+}
+
+.btn-connect:disabled {
+    background: var(--border-color);
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
+.btn-disconnect {
+    background: transparent;
+    border: 1px solid var(--accent-red);
+    color: var(--accent-red);
+}
+
+.btn-disconnect:disabled {
+    border-color: var(--border-color);
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
+/* -------------------- 4-4. 디버그 터미널 카드 -------------------- */
+.terminal-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.terminal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.btn-clear-log {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+}
+
+#debugTerminal {
+    background: #05070C;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    height: 220px;
+    overflow-y: auto;
+    padding: 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+}
+
+.log-line {
+    padding: 2px 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+    line-height: 1.5;
+}
+
+.log-info    { color: #8A94A6; }
+.log-success { color: #00E676; }
+.log-warning { color: #FFC107; }
+.log-error   { color: #FF5252; }
+
+#debugTerminal::-webkit-scrollbar {
+    width: 6px;
+}
+#debugTerminal::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 3px;
+}
+</style>
+</head>
+<body>
+
+<div class="app-container">
+
+    <!-- =============== 헤더 =============== -->
+    <header class="app-header">
+        <div class="title-group">
+            <h1>PonyBot <span>Motion Controller</span></h1>
+            <p>구도 독립적 각도 기반 특징 추출 + 브라우저 실시간 학습 + Web Bluetooth IoT 제어</p>
+        </div>
+        <div class="badge-group">
+            <span class="badge">MediaPipe Tasks Vision</span>
+            <span class="badge">TensorFlow.js KNN</span>
+            <span class="badge">Web Bluetooth</span>
+        </div>
+    </header>
+
+    <!-- =============== 메인 대시보드 =============== -->
+    <main class="dashboard-grid">
+
+        <!-- ---------- 좌측: 비디오 패널 ---------- -->
+        <section class="video-panel">
+            <div class="panel-title"><span class="dot"></span> Live Camera Feed</div>
+
+            <div class="video-wrapper">
+                <video id="webcamVideo" autoplay muted playsinline></video>
+                <canvas id="outputCanvas"></canvas>
+                <div class="no-person-overlay" id="noPersonOverlay">인식된 사람이 없습니다</div>
+                <div class="model-loading-overlay" id="modelLoadingOverlay">
+                    <div class="loading-spinner"></div>
+                    <p>AI 포즈 인식 모델을 불러오는 중입니다...</p>
+                    <p class="loading-sub">최초 접속 시 모델 파일(수 MB) 다운로드로 몇 초 걸릴 수 있어요</p>
+                </div>
+            </div>
+
+            <div class="feature-card">
+                <div class="panel-title"><span class="dot" style="background:var(--accent-magenta);"></span> 실시간 특징 벡터 (필터링된 관절 각도)</div>
+                <div class="angle-grid">
+                    <div class="angle-item"><div class="angle-label">L-Elbow</div><div class="angle-value" id="angleLeftElbow">--</div></div>
+                    <div class="angle-item"><div class="angle-label">R-Elbow</div><div class="angle-value" id="angleRightElbow">--</div></div>
+                    <div class="angle-item"><div class="angle-label">L-Shoulder</div><div class="angle-value" id="angleLeftShoulder">--</div></div>
+                    <div class="angle-item"><div class="angle-label">R-Shoulder</div><div class="angle-value" id="angleRightShoulder">--</div></div>
+                    <div class="angle-item"><div class="angle-label">L-Hip</div><div class="angle-value" id="angleLeftHip">--</div></div>
+                    <div class="angle-item"><div class="angle-label">R-Hip</div><div class="angle-value" id="angleRightHip">--</div></div>
+                    <div class="angle-item"><div class="angle-label">L-Knee</div><div class="angle-value" id="angleLeftKnee">--</div></div>
+                    <div class="angle-item"><div class="angle-label">R-Knee</div><div class="angle-value" id="angleRightKnee">--</div></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ---------- 우측: 컨트롤 패널 ---------- -->
+        <section class="control-panel">
+
+            <!-- 4-1. 모션 학습 카드 -->
+            <div class="control-card">
+                <div class="panel-title"><span class="dot" style="background:var(--accent-cyan);"></span> 모션 학습 (Teachable)</div>
+                <div class="training-buttons">
+                    <button id="trainMotion1Btn" class="btn btn-motion1">● 모션 1 학습<br><small style="font-weight:500;opacity:0.8;">(누르고 있기)</small></button>
+                    <button id="trainMotion2Btn" class="btn btn-motion2">● 모션 2 학습<br><small style="font-weight:500;opacity:0.8;">(누르고 있기)</small></button>
+                </div>
+                <button id="resetTrainingBtn" class="btn btn-reset">↺ 학습 데이터 전체 초기화</button>
+                <p class="hint-text">버튼을 마우스로 누르고 있는 동안 현재 포즈가 실시간으로 학습됩니다. 다양한 각도에서 3~5초씩 학습시켜 주세요.</p>
+                <div class="sample-count-row">
+                    <span>모션 1 샘플 수 : <b id="countMotion1">0</b></span>
+                    <span>모션 2 샘플 수 : <b id="countMotion2">0</b></span>
+                </div>
+            </div>
+
+            <!-- 4-2. Confidence 카드 -->
+            <div class="control-card">
+                <div class="panel-title"><span class="dot" style="background:var(--accent-green);"></span> 실시간 예측 결과</div>
+                <div class="predicted-label-row">
+                    <span class="motion-name" id="predictedMotionLabel">대기 중...</span>
+                    <span class="confidence-pct" id="confidenceText">0%</span>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill" id="confidenceBarFill"></div>
+                </div>
+            </div>
+
+            <!-- 4-3. 블루투스 카드 -->
+            <div class="control-card">
+                <div class="panel-title"><span class="dot" style="background:var(--accent-blue);"></span> 포니봇 IoT 연결 (Web Bluetooth)</div>
+                <div class="ble-status-row">
+                    <span class="ble-status-dot" id="bleStatusDot"></span>
+                    <span class="ble-status-text" id="bleStatusText">연결되지 않음</span>
+                </div>
+                <div class="ble-buttons">
+                    <button id="connectBleBtn" class="btn btn-connect">포니봇 연결</button>
+                    <button id="disconnectBleBtn" class="btn btn-disconnect" disabled>연결 끊기</button>
+                </div>
+                <p class="hint-text">Web Bluetooth는 Chrome, Edge 등 크롬 기반 브라우저와 HTTPS(또는 localhost) 환경에서만 동작합니다.</p>
+            </div>
+
+            <!-- 4-4. 디버그 터미널 카드 -->
+            <div class="control-card terminal-card">
+                <div class="terminal-header">
+                    <div class="panel-title" style="margin-bottom:0;"><span class="dot" style="background:var(--text-secondary);"></span> Debug Terminal</div>
+                    <button id="clearLogBtn" class="btn-clear-log">Clear</button>
+                </div>
+                <div id="debugTerminal"></div>
+            </div>
+
+        </section>
+    </main>
+</div>
+
+<!-- =====================================================================
+     CDN 라이브러리 로드
+     [수정됨] 구버전 @mediapipe/pose, camera_utils, drawing_utils는 삭제.
+     Google이 현재 공식적으로 유지보수하는 @mediapipe/tasks-vision으로 전면 교체.
+     ===================================================================== -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.mjs" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/knn-classifier/dist/knn-classifier.min.js" crossorigin="anonymous"></script>
+
+<script>
+'use strict';
+
+/* =========================================================================
+   0. DOM 요소 참조 캐싱
+   ========================================================================= */
+const videoElement           = document.getElementById('webcamVideo');
+const canvasElement          = document.getElementById('outputCanvas');
+const canvasCtx              = canvasElement.getContext('2d');
+const noPersonOverlayEl      = document.getElementById('noPersonOverlay');
+const modelLoadingOverlayEl  = document.getElementById('modelLoadingOverlay');
+
+const trainMotion1BtnEl     = document.getElementById('trainMotion1Btn');
+const trainMotion2BtnEl     = document.getElementById('trainMotion2Btn');
+const resetTrainingBtnEl    = document.getElementById('resetTrainingBtn');
+const countMotion1El        = document.getElementById('countMotion1');
+const countMotion2El        = document.getElementById('countMotion2');
+
+const predictedMotionLabelEl = document.getElementById('predictedMotionLabel');
+const confidenceTextEl       = document.getElementById('confidenceText');
+const confidenceBarFillEl    = document.getElementById('confidenceBarFill');
+
+const connectBleBtnEl       = document.getElementById('connectBleBtn');
+const disconnectBleBtnEl    = document.getElementById('disconnectBleBtn');
+const bleStatusDotEl        = document.getElementById('bleStatusDot');
+const bleStatusTextEl       = document.getElementById('bleStatusText');
+
+const debugTerminalEl       = document.getElementById('debugTerminal');
+const clearLogBtnEl         = document.getElementById('clearLogBtn');
+
+const angleDisplayEls = {
+    leftElbow:     document.getElementById('angleLeftElbow'),
+    rightElbow:    document.getElementById('angleRightElbow'),
+    leftShoulder:  document.getElementById('angleLeftShoulder'),
+    rightShoulder: document.getElementById('angleRightShoulder'),
+    leftHip:       document.getElementById('angleLeftHip'),
+    rightHip:      document.getElementById('angleRightHip'),
+    leftKnee:      document.getElementById('angleLeftKnee'),
+    rightKnee:     document.getElementById('angleRightKnee')
+};
+
+/* =========================================================================
+   1. 전역 상태 변수
+   ========================================================================= */
+
+// --- 학습(Training) 상태 ---
+let activeTrainingLabel = null;      // 현재 학습 중인 모션 라벨. null이면 학습 중이 아님 ("모션1" 또는 "모션2")
+let trainingSampleCounts = { "모션1": 0, "모션2": 0 };
+let trainingFrameLogCounter = 0;
+
+// --- MediaPipe Tasks Vision / KNN 관련 ---
+let poseLandmarkerInstance = null;   // PoseLandmarker 인스턴스 (구버전의 poseInstance를 대체)
+let mediaStreamInstance = null;      // getUserMedia로 얻은 웹캠 스트림 (구버전의 Camera 클래스를 대체)
+let animationFrameId = null;         // requestAnimationFrame ID (구버전의 Camera onFrame 콜백을 대체)
+let lastVideoTimestamp = -1;         // 중복 프레임 처리를 막기 위한 마지막 처리 시각(video.currentTime)
+let myKnnClassifier = null;          // tfjs-models knn-classifier 인스턴스 (전역 knnClassifier 네임스페이스와 이름 충돌 방지)
+const K_NEIGHBORS = 3;               // KNN에서 참조할 이웃 개수
+
+// --- 모션 라벨 정의 ---
+const MOTION_LABEL_1 = "모션1";
+const MOTION_LABEL_2 = "모션2";
+
+// --- 이동 평균 필터(Moving Average Filter)용 큐(Queue) 자료구조 ---
+// 배열을 큐처럼 사용: push로 데이터 삽입, shift로 오래된 데이터 제거 (FIFO)
+const FILTER_WINDOW_SIZE = 7; // 최근 5~10 프레임 평균 (7프레임으로 설정)
+const angleQueues = {
+    leftElbow: [],
+    rightElbow: [],
+    leftShoulder: [],
+    rightShoulder: [],
+    leftHip: [],
+    rightHip: [],
+    leftKnee: [],
+    rightKnee: []
+};
+
+// --- Web Bluetooth 관련 상태 ---
+const UART_SERVICE_UUID            = '6e400001-b5a3-f393-e0a9-e50e24dcca9e'; // Nordic UART Service (BLE 시리얼 통신 범용 UUID)
+const UART_TX_CHARACTERISTIC_UUID  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // 브라우저 -> 포니봇 (Write)
+const UART_RX_CHARACTERISTIC_UUID  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // 포니봇 -> 브라우저 (Notify)
+// ※ 참고: 실제 BoundaryX 포니봇의 커스텀 서비스 UUID가 별도로 존재한다면, 위 3개의 UUID 상수만 교체하면 됩니다.
+
+let bleDevice = null;
+let bleServer = null;
+let bleTxCharacteristic = null;
+let isBleConnected = false;
+
+// --- 디바운싱(Debouncing) 방어 코드용 상태 ---
+let lastSentMotion = null;           // 마지막으로 전송한 모션 라벨
+let lastSentTimestamp = 0;           // 마지막 전송 시각 (ms)
+const SEND_INTERVAL_MS = 500;        // 최소 전송 간격 (500ms)
+const CONFIDENCE_THRESHOLD_PERCENT = 70; // 이 값 미만의 신뢰도는 노이즈로 간주하여 전송하지 않음
+
+/* =========================================================================
+   2. 디버그 터미널 로그 유틸리티
+   ========================================================================= */
+function logToTerminal(message, type) {
+    // type: 'info' | 'success' | 'warning' | 'error'
+    const logType = type || 'info';
+    const now = new Date();
+    const timestamp = now.toLocaleTimeString('ko-KR', { hour12: false });
+
+    const logLine = document.createElement('div');
+    logLine.className = 'log-line log-' + logType;
+    logLine.textContent = '[' + timestamp + '] ' + message;
+
+    debugTerminalEl.appendChild(logLine);
+    debugTerminalEl.scrollTop = debugTerminalEl.scrollHeight;
+
+    // 로그 라인이 너무 많이 쌓이면 오래된 로그부터 제거 (최대 200줄 유지, 메모리 관리)
+    while (debugTerminalEl.childNodes.length > 200) {
+        debugTerminalEl.removeChild(debugTerminalEl.firstChild);
+    }
+}
+
+clearLogBtnEl.addEventListener('click', function () {
+    debugTerminalEl.innerHTML = '';
+    logToTerminal('로그가 초기화되었습니다.', 'info');
+});
+
+/* =========================================================================
+   3. 구도 독립적 특징 추출 로직 (각도 계산 + 이동 평균 필터)
+   [변경 없음] 이 섹션은 원래부터 정상 동작하던 로직으로, 그대로 유지합니다.
+   ========================================================================= */
+
+/**
+ * 세 개의 랜드마크(A - B - C)를 이용해 B 지점에서의 관절 각도를 계산합니다.
+ * Math.atan2를 사용하므로 카메라와의 절대 거리, 프레임 내 위치(구도)에 영향을 받지 않고
+ * 오직 관절 간의 "상대적인 방향" 만으로 각도를 산출합니다.
+ *
+ * @param {Object} pointA - 시작 랜드마크 {x, y}
+ * @param {Object} pointB - 각도의 기준(꼭짓점) 랜드마크 {x, y}
+ * @param {Object} pointC - 끝 랜드마크 {x, y}
+ * @returns {number} 0 ~ 180 사이의 각도 (degree)
+ */
+function calculateAngle(pointA, pointB, pointC) {
+    // 벡터 BA와 벡터 BC 사이의 라디안 각도를 atan2 차이로 계산
+    // 연산자 우선순위를 명확히 하기 위해 괄호를 철저히 사용함
+    const radiansBC = Math.atan2((pointC.y - pointB.y), (pointC.x - pointB.x));
+    const radiansBA = Math.atan2((pointA.y - pointB.y), (pointA.x - pointB.x));
+    const radiansDiff = (radiansBC - radiansBA);
+
+    // 라디안을 도(degree) 단위로 변환: (라디안 * 180) / PI
+    let angleDegree = Math.abs((radiansDiff * 180.0) / Math.PI);
+
+    // 각도가 180도를 초과하면 반대편 각도(보각)로 정규화하여 0~180 범위로 맞춤
+    if (angleDegree > 180.0) {
+        angleDegree = (360.0 - angleDegree);
+    }
+
+    return angleDegree;
+}
+
+/**
+ * 지정된 각도 큐(Queue)에 새 값을 삽입하고, FILTER_WINDOW_SIZE를 초과하면
+ * 가장 오래된 값을 제거(shift)한 뒤, 큐에 남아있는 값들의 평균을 반환합니다.
+ * 이는 프레임마다 미세하게 흔들리는(jitter) 각도 데이터를 안정화시키기 위한
+ * 이동 평균 필터(Moving Average Filter) 구현입니다.
+ *
+ * @param {string} queueKey - angleQueues 객체의 키 (예: 'leftElbow')
+ * @param {number} newValue - 이번 프레임에 새로 계산된 각도 원본값
+ * @returns {number} 필터링(평균화)된 각도값
+ */
+function applyMovingAverageFilter(queueKey, newValue) {
+    const queue = angleQueues[queueKey];
+
+    // 배열(큐)의 끝에 새 데이터를 삽입
+    queue.push(newValue);
+
+    // 큐의 최대 크기를 초과하면 가장 오래된(맨 앞) 데이터를 제거 (FIFO 구조)
+    if (queue.length > FILTER_WINDOW_SIZE) {
+        queue.shift();
+    }
+
+    // 큐에 쌓인 모든 각도의 합을 구한 뒤 개수로 나누어 평균 산출
+    let sumOfAngles = 0;
+    for (let i = 0; i < queue.length; i++) {
+        sumOfAngles = (sumOfAngles + queue[i]);
+    }
+    const averagedAngle = (sumOfAngles / queue.length);
+
+    return averagedAngle;
+}
+
+/**
+ * MediaPipe가 반환한 33개 랜드마크 중 신체 자세 판별에 핵심이 되는
+ * 8개 관절 각도(양팔 팔꿈치/어깨, 양다리 엉덩이/무릎)를 계산하고
+ * 이동 평균 필터를 적용한 최종 특징 벡터(8차원 배열)를 반환합니다.
+ *
+ * MediaPipe 랜드마크 인덱스 참고 (구버전/신버전 동일한 33포인트 토폴로지 사용):
+ * 11: 왼쪽 어깨, 12: 오른쪽 어깨, 13: 왼쪽 팔꿈치, 14: 오른쪽 팔꿈치
+ * 15: 왼쪽 손목, 16: 오른쪽 손목, 23: 왼쪽 골반, 24: 오른쪽 골반
+ * 25: 왼쪽 무릎, 26: 오른쪽 무릎, 27: 왼쪽 발목, 28: 오른쪽 발목
+ *
+ * @param {Array} landmarks - PoseLandmarkerResult.landmarks[0] (33개 랜드마크 배열)
+ * @returns {number[]} 필터링된 8개 각도로 구성된 특징 벡터
+ */
+function extractFilteredFeatureVector(landmarks) {
+    const leftShoulder  = landmarks[11];
+    const rightShoulder = landmarks[12];
+    const leftElbow     = landmarks[13];
+    const rightElbow    = landmarks[14];
+    const leftWrist     = landmarks[15];
+    const rightWrist    = landmarks[16];
+    const leftHip       = landmarks[23];
+    const rightHip      = landmarks[24];
+    const leftKnee      = landmarks[25];
+    const rightKnee     = landmarks[26];
+    const leftAnkle     = landmarks[27];
+    const rightAnkle    = landmarks[28];
+
+    // 1단계: 절대 픽셀 좌표를 배제하고 세 점 사이의 상대적 각도만 계산 (구도/거리 독립적)
+    const rawAngles = {
+        leftElbow:     calculateAngle(leftShoulder, leftElbow, leftWrist),
+        rightElbow:    calculateAngle(rightShoulder, rightElbow, rightWrist),
+        leftShoulder:  calculateAngle(leftElbow, leftShoulder, leftHip),
+        rightShoulder: calculateAngle(rightElbow, rightShoulder, rightHip),
+        leftHip:       calculateAngle(leftShoulder, leftHip, leftKnee),
+        rightHip:      calculateAngle(rightShoulder, rightHip, rightKnee),
+        leftKnee:      calculateAngle(leftHip, leftKnee, leftAnkle),
+        rightKnee:     calculateAngle(rightHip, rightKnee, rightAnkle)
+    };
+
+    // 2단계: 각 각도에 이동 평균 필터를 적용하여 데이터 튀김(jitter) 방지
+    const filteredAngles = {
+        leftElbow:     applyMovingAverageFilter('leftElbow', rawAngles.leftElbow),
+        rightElbow:    applyMovingAverageFilter('rightElbow', rawAngles.rightElbow),
+        leftShoulder:  applyMovingAverageFilter('leftShoulder', rawAngles.leftShoulder),
+        rightShoulder: applyMovingAverageFilter('rightShoulder', rawAngles.rightShoulder),
+        leftHip:       applyMovingAverageFilter('leftHip', rawAngles.leftHip),
+        rightHip:      applyMovingAverageFilter('rightHip', rawAngles.rightHip),
+        leftKnee:      applyMovingAverageFilter('leftKnee', rawAngles.leftKnee),
+        rightKnee:     applyMovingAverageFilter('rightKnee', rawAngles.rightKnee)
+    };
+
+    // 화면 우측 상단 실시간 디버그 패널 업데이트
+    updateAngleDebugDisplay(filteredAngles);
+
+    // KNN 학습/예측에 사용할 8차원 특징 벡터(배열) 형태로 변환
+    const featureVector = [
+        filteredAngles.leftElbow,
+        filteredAngles.rightElbow,
+        filteredAngles.leftShoulder,
+        filteredAngles.rightShoulder,
+        filteredAngles.leftHip,
+        filteredAngles.rightHip,
+        filteredAngles.leftKnee,
+        filteredAngles.rightKnee
+    ];
+
+    return featureVector;
+}
+
+/**
+ * 필요한 8개 관절 랜드마크가 충분한 신뢰도(visibility)로 검출되었는지 확인합니다.
+ * 신뢰도가 낮은 프레임에서 각도를 계산하면 노이즈가 심해지므로 사전에 걸러냅니다.
+ */
+function isPoseValid(landmarks) {
+    const requiredIndices = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+    const VISIBILITY_THRESHOLD = 0.5;
+
+    for (let i = 0; i < requiredIndices.length; i++) {
+        const landmark = landmarks[requiredIndices[i]];
+        if (!landmark) {
+            return false;
+        }
+        if ((landmark.visibility !== undefined) && (landmark.visibility < VISIBILITY_THRESHOLD)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function updateAngleDebugDisplay(filteredAngles) {
+    angleDisplayEls.leftElbow.textContent     = Math.round(filteredAngles.leftElbow) + '°';
+    angleDisplayEls.rightElbow.textContent    = Math.round(filteredAngles.rightElbow) + '°';
+    angleDisplayEls.leftShoulder.textContent  = Math.round(filteredAngles.leftShoulder) + '°';
+    angleDisplayEls.rightShoulder.textContent = Math.round(filteredAngles.rightShoulder) + '°';
+    angleDisplayEls.leftHip.textContent       = Math.round(filteredAngles.leftHip) + '°';
+    angleDisplayEls.rightHip.textContent      = Math.round(filteredAngles.rightHip) + '°';
+    angleDisplayEls.leftKnee.textContent      = Math.round(filteredAngles.leftKnee) + '°';
+    angleDisplayEls.rightKnee.textContent     = Math.round(filteredAngles.rightKnee) + '°';
+}
+
+/* =========================================================================
+   4. TensorFlow.js + KNN 실시간 학습 / 예측 엔진
+   [변경 없음] 이 섹션도 원래부터 정상 동작하던 로직으로, 그대로 유지합니다.
+   ========================================================================= */
+
+async function initKnnClassifier() {
+    await tf.ready();
+    myKnnClassifier = knnClassifier.create();
+    logToTerminal('TensorFlow.js 백엔드(' + tf.getBackend() + ') 및 KNN 분류기가 초기화되었습니다.', 'success');
+}
+
+/**
+ * 현재 프레임의 특징 벡터를 지정된 라벨의 학습 예제로 KNN 분류기에 추가합니다.
+ * 텐서는 addExample 내부에서 라이브러리가 자체적으로 관리(keep)하므로 별도로 dispose하지 않습니다.
+ */
+function addTrainingExample(featureVector, label) {
+    const exampleTensor = tf.tensor1d(featureVector);
+    myKnnClassifier.addExample(exampleTensor, label);
+
+    trainingSampleCounts[label] = (trainingSampleCounts[label] + 1);
+    if (label === MOTION_LABEL_1) {
+        countMotion1El.textContent = String(trainingSampleCounts[MOTION_LABEL_1]);
+    } else if (label === MOTION_LABEL_2) {
+        countMotion2El.textContent = String(trainingSampleCounts[MOTION_LABEL_2]);
+    }
+}
+
+/**
+ * 현재 프레임의 특징 벡터로 KNN 예측을 수행하고, 결과를 UI에 반영한 뒤
+ * 디바운싱 조건을 만족하면 포니봇으로 BLE 패킷을 전송합니다.
+ */
+async function predictMotion(featureVector) {
+    if (myKnnClassifier.getNumClasses() === 0) {
+        return; // 학습된 클래스가 하나도 없으면 예측하지 않음
+    }
+
+    const inputTensor = tf.tensor1d(featureVector);
+
+    try {
+        const result = await myKnnClassifier.predictClass(inputTensor, K_NEIGHBORS);
+        const confidenceRatio = result.confidences[result.label];
+        const confidencePercent = Math.round((confidenceRatio * 100));
+
+        updateConfidenceUI(result.label, confidencePercent);
+        handleBluetoothTransmission(result.label, confidencePercent);
+    } catch (error) {
+        logToTerminal('예측 중 오류 발생: ' + error.message, 'error');
+    } finally {
+        inputTensor.dispose(); // 예측용 텐서는 사용 후 즉시 메모리 해제
+    }
+}
+
+function updateConfidenceUI(label, confidencePercent) {
+    predictedMotionLabelEl.textContent = label;
+    confidenceBarFillEl.style.width = confidencePercent + '%';
+    confidenceTextEl.textContent = confidencePercent + '%';
+
+    if (confidencePercent >= 80) {
+        confidenceBarFillEl.style.backgroundColor = 'var(--accent-green)';
+    } else if (confidencePercent >= 50) {
+        confidenceBarFillEl.style.backgroundColor = 'var(--accent-yellow)';
+    } else {
+        confidenceBarFillEl.style.backgroundColor = 'var(--accent-red)';
+    }
+}
+
+function resetConfidenceUI() {
+    predictedMotionLabelEl.textContent = '대기 중...';
+    confidenceBarFillEl.style.width = '0%';
+    confidenceBarFillEl.style.backgroundColor = '#616161';
+    confidenceTextEl.textContent = '0%';
+}
+
+/* =========================================================================
+   5. [핵심 수정 구간] MediaPipe Tasks Vision 기반 포즈 인식 파이프라인
+   구버전 @mediapipe/pose(Solutions API, 레거시)를 완전히 폐기하고
+   Google이 현재 공식적으로 유지보수하는 @mediapipe/tasks-vision(Tasks API)으로 재구현.
+   ========================================================================= */
+
+// Google 공식 문서(ai.google.dev) 기준 최신 WASM 경로 및 pose_landmarker_lite 모델 경로
+const TASKS_VISION_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
+const POSE_MODEL_ASSET_URL  = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+// 스켈레톤 그리기용 관절 연결 목록 (MediaPipe 33포인트 BlazePose 토폴로지 기준, 수동 정의)
+const POSE_CONNECTIONS_LIST = [
+    [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],   // 어깨선, 양팔
+    [11, 23], [12, 24], [23, 24],                       // 몸통
+    [23, 25], [25, 27], [27, 29], [27, 31], [29, 31],   // 왼쪽 다리 + 발
+    [24, 26], [26, 28], [28, 30], [28, 32], [30, 32],   // 오른쪽 다리 + 발
+    [15, 17], [15, 19], [15, 21], [17, 19],             // 왼손 보조선
+    [16, 18], [16, 20], [16, 22], [18, 20],             // 오른손 보조선
+    [0, 1], [1, 2], [2, 3], [3, 7],                     // 얼굴 왼쪽
+    [0, 4], [4, 5], [5, 6], [6, 8],                     // 얼굴 오른쪽
+    [9, 10]                                             // 입
+];
+
+/**
+ * PoseLandmarker를 생성합니다. GPU 가속을 우선 시도하고,
+ * 일부 노트북/브라우저에서 GPU(WebGL) 가속이 막혀 실패하는 경우를 대비해
+ * 자동으로 CPU 모드로 재시도하는 방어 코드를 포함합니다.
+ * (사람 인식이 아예 안 되는 원인 중 하나가 바로 이 GPU 딜리게이트 실패였을 가능성이 높습니다.)
+ */
+async function initPoseLandmarkerWithFallback() {
+    logToTerminal('AI 포즈 인식 모델(WASM/Task 파일)을 불러오는 중입니다...', 'info');
+
+    const visionFileset = await FilesetResolver.forVisionTasks(TASKS_VISION_WASM_URL);
+
+    try {
+        poseLandmarkerInstance = await PoseLandmarker.createFromOptions(visionFileset, {
+            baseOptions: {
+                modelAssetPath: POSE_MODEL_ASSET_URL,
+                delegate: 'GPU'
+            },
+            runningMode: 'VIDEO',
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.5,
+            minPosePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        logToTerminal('Pose Landmarker 모델 로딩 완료 (GPU 가속 모드).', 'success');
+    } catch (gpuError) {
+        logToTerminal('GPU 가속 모드 초기화 실패 (' + gpuError.message + '). CPU 모드로 자동 재시도합니다...', 'warning');
+        poseLandmarkerInstance = await PoseLandmarker.createFromOptions(visionFileset, {
+            baseOptions: {
+                modelAssetPath: POSE_MODEL_ASSET_URL,
+                delegate: 'CPU'
+            },
+            runningMode: 'VIDEO',
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.5,
+            minPosePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        logToTerminal('Pose Landmarker 모델 로딩 완료 (CPU 모드).', 'success');
+    }
+}
+
+/**
+ * navigator.mediaDevices.getUserMedia로 웹캠 스트림을 직접 요청합니다.
+ * (구버전의 Camera 유틸리티 클래스를 대체하는 표준 브라우저 API 방식)
+ */
+async function startWebcamStream() {
+    try {
+        mediaStreamInstance = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+            audio: false
+        });
+
+        videoElement.srcObject = mediaStreamInstance;
+
+        await new Promise(function (resolve) {
+            videoElement.onloadedmetadata = function () {
+                // 실제 비디오 해상도에 맞춰 캔버스 픽셀 크기 동기화 (렌더링 정합성 확보)
+                canvasElement.width = videoElement.videoWidth;
+                canvasElement.height = videoElement.videoHeight;
+                resolve();
+            };
+        });
+
+        await videoElement.play();
+
+        logToTerminal('웹캠 스트림이 정상적으로 시작되었습니다. (해상도: ' + videoElement.videoWidth + 'x' + videoElement.videoHeight + ')', 'success');
+    } catch (error) {
+        logToTerminal('웹캠 접근 실패: ' + error.message + ' (브라우저 카메라 권한을 확인해주세요)', 'error');
+        throw error;
+    }
+}
+
+/**
+ * 캔버스에 스켈레톤(연결선 + 관절점)을 직접 그립니다.
+ * (구버전의 drawConnectors/drawLandmarks 유틸리티 함수를 대체)
+ * @param {Array} landmarks - 33개의 {x, y, z, visibility} 정규화 좌표 배열
+ */
+function drawSkeletonOnCanvas(landmarks) {
+    canvasCtx.lineWidth = 3;
+    canvasCtx.strokeStyle = '#00E5FF';
+
+    for (let i = 0; i < POSE_CONNECTIONS_LIST.length; i++) {
+        const startIdx = POSE_CONNECTIONS_LIST[i][0];
+        const endIdx = POSE_CONNECTIONS_LIST[i][1];
+        const startPoint = landmarks[startIdx];
+        const endPoint = landmarks[endIdx];
+
+        if (!startPoint || !endPoint) {
+            continue;
+        }
+
+        canvasCtx.beginPath();
+        canvasCtx.moveTo((startPoint.x * canvasElement.width), (startPoint.y * canvasElement.height));
+        canvasCtx.lineTo((endPoint.x * canvasElement.width), (endPoint.y * canvasElement.height));
+        canvasCtx.stroke();
+    }
+
+    canvasCtx.fillStyle = '#FF4081';
+    for (let i = 0; i < landmarks.length; i++) {
+        const point = landmarks[i];
+        const pixelX = (point.x * canvasElement.width);
+        const pixelY = (point.y * canvasElement.height);
+
+        canvasCtx.beginPath();
+        canvasCtx.arc(pixelX, pixelY, 4, 0, (2 * Math.PI));
+        canvasCtx.fill();
+    }
+}
+
+/**
+ * 한 프레임의 PoseLandmarker 감지 결과를 처리합니다.
+ * (구버전의 onPoseResults 콜백을 대체하는 동일한 역할의 함수)
+ * @param {Object} result - poseLandmarkerInstance.detectForVideo()의 반환값
+ */
+function processDetectionResult(result) {
+    // 매 프레임 캔버스를 투명하게 초기화 (video 위에 스켈레톤만 겹쳐 그리기 위함)
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+    const hasPose = (result.landmarks && result.landmarks.length > 0);
+
+    if (hasPose && isPoseValid(result.landmarks[0])) {
+        noPersonOverlayEl.classList.remove('visible');
+
+        const landmarks = result.landmarks[0];
+
+        // 스켈레톤(연결선 + 관절점) 그리기
+        drawSkeletonOnCanvas(landmarks);
+
+        // 구도 독립적 각도 특징 벡터 추출 (이동 평균 필터 적용됨)
+        const featureVector = extractFilteredFeatureVector(landmarks);
+
+        if (activeTrainingLabel !== null) {
+            // 학습 버튼이 눌려있는 동안: 매 프레임 학습 데이터로 추가
+            addTrainingExample(featureVector, activeTrainingLabel);
+
+            trainingFrameLogCounter++;
+            if ((trainingFrameLogCounter % 10) === 0) {
+                logToTerminal('[학습] "' + activeTrainingLabel + '" 샘플 추가 중... (누적 ' + trainingFrameLogCounter + ' 프레임)', 'success');
+            }
+        } else {
+            // 학습 중이 아닐 때: 실시간 예측 수행
+            predictMotion(featureVector);
+        }
+    } else {
+        // 사람이 검출되지 않았거나 신뢰도가 낮은 경우
+        noPersonOverlayEl.classList.add('visible');
+    }
+
+    canvasCtx.restore();
+}
+
+/**
+ * requestAnimationFrame 기반 렌더 루프.
+ * (구버전의 Camera 클래스가 내부적으로 수행하던 onFrame 반복 호출을 직접 구현)
+ * 매 프레임 비디오의 currentTime이 바뀌었을 때만 detectForVideo를 호출하여
+ * 동일 프레임을 중복 처리하지 않도록 합니다.
+ */
+function renderLoop() {
+    if (poseLandmarkerInstance && videoElement.readyState >= 2 && videoElement.currentTime !== lastVideoTimestamp) {
+        lastVideoTimestamp = videoElement.currentTime;
+        try {
+            const nowMs = performance.now();
+            const detectionResult = poseLandmarkerInstance.detectForVideo(videoElement, nowMs);
+            processDetectionResult(detectionResult);
+        } catch (detectionError) {
+            logToTerminal('프레임 처리 중 오류: ' + detectionError.message, 'error');
+        }
+    }
+    animationFrameId = requestAnimationFrame(renderLoop);
+}
+
+function hideModelLoadingOverlay() {
+    modelLoadingOverlayEl.classList.add('hidden');
+}
+
+function showModelLoadingError(message) {
+    modelLoadingOverlayEl.classList.remove('hidden');
+    modelLoadingOverlayEl.classList.add('error-state');
+    modelLoadingOverlayEl.innerHTML = '<p>⚠ ' + message + '</p>';
+}
+
+/* =========================================================================
+   6. Web Bluetooth API - 포니봇(PonyBot) IoT 제어
+   [변경 없음] 이 섹션도 원래부터 정상 동작하던 로직으로, 그대로 유지합니다.
+   ========================================================================= */
+
+function updateBleStatusUI(connected, deviceName) {
+    isBleConnected = connected;
+
+    if (connected) {
+        bleStatusDotEl.classList.add('connected');
+        bleStatusTextEl.textContent = '연결됨: ' + (deviceName || '알 수 없는 기기');
+        connectBleBtnEl.disabled = true;
+        disconnectBleBtnEl.disabled = false;
+    } else {
+        bleStatusDotEl.classList.remove('connected');
+        bleStatusTextEl.textContent = '연결되지 않음';
+        connectBleBtnEl.disabled = false;
+        disconnectBleBtnEl.disabled = true;
+    }
+}
+
+async function connectToPonybot() {
+    if (!navigator.bluetooth) {
+        logToTerminal('이 브라우저는 Web Bluetooth API를 지원하지 않습니다. Chrome 또는 Edge 브라우저를 사용해주세요.', 'error');
+        alert('Web Bluetooth API를 지원하지 않는 브라우저입니다.\nChrome, Edge, Opera 등 크롬 기반 브라우저를 사용해주세요.');
+        return;
+    }
+
+    try {
+        logToTerminal('블루투스 기기 검색을 시작합니다... (팝업에서 포니봇을 선택하세요)', 'info');
+
+        bleDevice = await navigator.bluetooth.requestDevice({
+            acceptAllDevices: true,
+            optionalServices: [UART_SERVICE_UUID]
+        });
+
+        logToTerminal('선택된 기기: ' + (bleDevice.name || '이름 없음'), 'info');
+        bleDevice.addEventListener('gattserverdisconnected', onBluetoothDisconnected);
+
+        logToTerminal('GATT 서버에 연결하는 중...', 'info');
+        bleServer = await bleDevice.gatt.connect();
+
+        logToTerminal('UART 서비스(' + UART_SERVICE_UUID + ')를 탐색하는 중...', 'info');
+        const uartService = await bleServer.getPrimaryService(UART_SERVICE_UUID);
+
+        logToTerminal('TX(쓰기) 특성을 탐색하는 중...', 'info');
+        bleTxCharacteristic = await uartService.getCharacteristic(UART_TX_CHARACTERISTIC_UUID);
+
+        // RX(알림) 특성은 선택 사항: 없으면 송신 전용으로만 동작
+        try {
+            const rxCharacteristic = await uartService.getCharacteristic(UART_RX_CHARACTERISTIC_UUID);
+            await rxCharacteristic.startNotifications();
+            rxCharacteristic.addEventListener('characteristicvaluechanged', handleIncomingBleData);
+            logToTerminal('RX(알림) 특성 구독이 완료되었습니다.', 'success');
+        } catch (rxError) {
+            logToTerminal('RX 특성을 찾지 못했습니다. 송신 전용 모드로 동작합니다.', 'warning');
+        }
+
+        updateBleStatusUI(true, bleDevice.name);
+        logToTerminal('포니봇(' + (bleDevice.name || '알 수 없음') + ')에 성공적으로 연결되었습니다!', 'success');
+
+    } catch (error) {
+        logToTerminal('블루투스 연결 실패: ' + error.message, 'error');
+        updateBleStatusUI(false, null);
+    }
+}
+
+function disconnectFromPonybot() {
+    if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+        logToTerminal('사용자 요청으로 블루투스 연결을 해제했습니다.', 'warning');
+    } else {
+        logToTerminal('현재 연결된 기기가 없습니다.', 'warning');
+        updateBleStatusUI(false, null);
+    }
+}
+
+function onBluetoothDisconnected() {
+    bleServer = null;
+    bleTxCharacteristic = null;
+    lastSentMotion = null;
+    updateBleStatusUI(false, null);
+    logToTerminal('포니봇과의 연결이 끊어졌습니다.', 'error');
+}
+
+function handleIncomingBleData(event) {
+    const value = event.target.value;
+    const decoder = new TextDecoder('utf-8');
+    const receivedText = decoder.decode(value);
+    logToTerminal('[수신] 포니봇 -> ' + receivedText, 'info');
+}
+
+/**
+ * 예측된 모션 데이터를 JSON 패킷으로 직렬화하여 포니봇에 전송합니다.
+ */
+async function sendMotionCommand(motionLabel, confidencePercent) {
+    if (!isBleConnected || !bleTxCharacteristic) {
+        return;
+    }
+
+    const packetObject = {
+        motion: motionLabel,
+        confidence: confidencePercent,
+        timestamp: Date.now()
+    };
+    const packetString = (JSON.stringify(packetObject) + '\n');
+
+    try {
+        const encoder = new TextEncoder();
+        const encodedData = encoder.encode(packetString);
+        await bleTxCharacteristic.writeValue(encodedData);
+        logToTerminal('[송신] -> ' + packetString.trim(), 'success');
+    } catch (error) {
+        logToTerminal('패킷 전송 실패: ' + error.message, 'error');
+    }
+}
+
+/**
+ * 디바운싱(Debouncing) 방어 로직.
+ * 아래 두 조건을 "동시에" 만족할 때만 실제로 BLE 패킷을 전송하여 로봇의 과부하를 방지합니다.
+ *   1) 이전에 전송한 모션과 현재 예측된 모션이 다를 때 (모션이 바뀌었을 때만)
+ *   2) 마지막 전송 시각으로부터 최소 500ms가 경과했을 때
+ */
+function handleBluetoothTransmission(motionLabel, confidencePercent) {
+    if (!isBleConnected) {
+        return;
+    }
+
+    // 신뢰도가 임계치보다 낮으면 노이즈로 간주하고 전송하지 않음
+    if (confidencePercent < CONFIDENCE_THRESHOLD_PERCENT) {
+        return;
+    }
+
+    const currentTimestamp = Date.now();
+    const isMotionChanged = (motionLabel !== lastSentMotion);
+    const isIntervalPassed = ((currentTimestamp - lastSentTimestamp) >= SEND_INTERVAL_MS);
+
+    if (isMotionChanged && isIntervalPassed) {
+        sendMotionCommand(motionLabel, confidencePercent);
+        lastSentMotion = motionLabel;
+        lastSentTimestamp = currentTimestamp;
+    }
+}
+
+connectBleBtnEl.addEventListener('click', connectToPonybot);
+disconnectBleBtnEl.addEventListener('click', disconnectFromPonybot);
+
+/* =========================================================================
+   7. 모션 학습 버튼 이벤트 바인딩 (mousedown / mouseup / touch 대응)
+   [변경 없음] 이 섹션도 원래부터 정상 동작하던 로직으로, 그대로 유지합니다.
+   ========================================================================= */
+
+function startTraining(label) {
+    activeTrainingLabel = label;
+    trainingFrameLogCounter = 0;
+
+    if (label === MOTION_LABEL_1) {
+        trainMotion1BtnEl.classList.add('btn-training-active');
+    } else if (label === MOTION_LABEL_2) {
+        trainMotion2BtnEl.classList.add('btn-training-active');
+    }
+
+    logToTerminal('"' + label + '" 학습을 시작합니다. 원하는 포즈를 취해주세요.', 'info');
+}
+
+function stopTraining() {
+    if (activeTrainingLabel !== null) {
+        logToTerminal('"' + activeTrainingLabel + '" 학습을 종료했습니다.', 'info');
+    }
+    activeTrainingLabel = null;
+    trainMotion1BtnEl.classList.remove('btn-training-active');
+    trainMotion2BtnEl.classList.remove('btn-training-active');
+}
+
+// --- 모션 1 버튼 ---
+trainMotion1BtnEl.addEventListener('mousedown', function () { startTraining(MOTION_LABEL_1); });
+trainMotion1BtnEl.addEventListener('mouseup', stopTraining);
+trainMotion1BtnEl.addEventListener('mouseleave', stopTraining);
+trainMotion1BtnEl.addEventListener('touchstart', function (e) { e.preventDefault(); startTraining(MOTION_LABEL_1); }, { passive: false });
+trainMotion1BtnEl.addEventListener('touchend', function (e) { e.preventDefault(); stopTraining(); }, { passive: false });
+
+// --- 모션 2 버튼 ---
+trainMotion2BtnEl.addEventListener('mousedown', function () { startTraining(MOTION_LABEL_2); });
+trainMotion2BtnEl.addEventListener('mouseup', stopTraining);
+trainMotion2BtnEl.addEventListener('mouseleave', stopTraining);
+trainMotion2BtnEl.addEventListener('touchstart', function (e) { e.preventDefault(); startTraining(MOTION_LABEL_2); }, { passive: false });
+trainMotion2BtnEl.addEventListener('touchend', function (e) { e.preventDefault(); stopTraining(); }, { passive: false });
+
+// --- 전체 초기화 버튼 ---
+resetTrainingBtnEl.addEventListener('click', function () {
+    if (!myKnnClassifier) {
+        return;
+    }
+
+    myKnnClassifier.clearAllClasses();
+
+    trainingSampleCounts = { "모션1": 0, "모션2": 0 };
+    countMotion1El.textContent = '0';
+    countMotion2El.textContent = '0';
+
+    lastSentMotion = null;
+    lastSentTimestamp = 0;
+
+    // 이동 평균 필터 큐도 함께 초기화
+    for (const key in angleQueues) {
+        if (Object.prototype.hasOwnProperty.call(angleQueues, key)) {
+            angleQueues[key] = [];
+        }
+    }
+
+    resetConfidenceUI();
+    logToTerminal('모든 학습 데이터와 필터 큐가 초기화되었습니다.', 'warning');
+});
+
+/* =========================================================================
+   8. 애플리케이션 진입점 (Entry Point)
+   [수정됨] Pose 모델 로딩과 웹캠 시작을 병렬(Promise.all)로 처리해 초기 구동 속도를 높이고,
+   실패 시 로딩 오버레이에 에러 상태를 명확히 표시하도록 개선.
+   ========================================================================= */
+
+async function initializeApplication() {
+    logToTerminal('애플리케이션을 초기화합니다...', 'info');
+    updateBleStatusUI(false, null);
+
+    try {
+        await initKnnClassifier();
+
+        // AI 모델 로딩과 웹캠 권한 요청을 동시에 진행하여 초기 대기 시간을 단축
+        await Promise.all([
+            initPoseLandmarkerWithFallback(),
+            startWebcamStream()
+        ]);
+
+        hideModelLoadingOverlay();
+        animationFrameId = requestAnimationFrame(renderLoop);
+
+        logToTerminal('모든 초기화가 완료되었습니다. 모션 학습을 시작해보세요!', 'success');
+    } catch (error) {
+        showModelLoadingError('초기화에 실패했습니다.<br>카메라 권한과 인터넷 연결을 확인한 뒤 새로고침(F5) 해주세요.');
+        logToTerminal('애플리케이션 초기화 실패: ' + error.message, 'error');
+    }
+}
+
+window.addEventListener('DOMContentLoaded', initializeApplication);
+</script>
+
+</body>
+</html>
